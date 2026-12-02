@@ -20,8 +20,19 @@ async function syncSubscription(admin: ReturnType<typeof createClient>, sub: Rec
   if (!organizationId) throw new Error("organization_id absent des métadonnées Stripe.");
 
   const priceId = sub.items?.data?.[0]?.price?.id || null;
-  const periodEnd = sub.current_period_end
-    ? new Date(Number(sub.current_period_end) * 1000).toISOString()
+  // Stripe API 2025-03-31.basil+: les périodes sont portées par les Subscription Items.
+  // Garder le fallback historique pour les anciens formats d'événements.
+  const itemPeriodEnds = (sub.items?.data || [])
+    .map((item: Record<string, any>) => Number(item.current_period_end))
+    .filter((value: number) => Number.isFinite(value) && value > 0);
+  const legacyPeriodEnd = Number(sub.current_period_end);
+  const periodEndSeconds = itemPeriodEnds.length
+    ? Math.max(...itemPeriodEnds)
+    : Number.isFinite(legacyPeriodEnd) && legacyPeriodEnd > 0
+      ? legacyPeriodEnd
+      : null;
+  const periodEnd = periodEndSeconds
+    ? new Date(periodEndSeconds * 1000).toISOString()
     : null;
 
   const { error } = await admin.from("Subscriptions").upsert({
@@ -84,7 +95,14 @@ Deno.serve(async (req: Request) => {
     } else if (event.type.startsWith("customer.subscription.")) {
       await syncSubscription(admin, object);
     } else if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
-      const subscriptionId = typeof object.subscription === "string" ? object.subscription : object.subscription?.id;
+      // Stripe API Basil+: la référence d'abonnement d'une facture se trouve sous parent.
+      // Conserver le fallback object.subscription pour les anciens événements.
+      const invoiceSubscription = object.parent?.type === "subscription_details"
+        ? object.parent?.subscription_details?.subscription
+        : object.subscription;
+      const subscriptionId = typeof invoiceSubscription === "string"
+        ? invoiceSubscription
+        : invoiceSubscription?.id;
       if (subscriptionId) {
         const sub = await getStripeSubscription(subscriptionId);
         await syncSubscription(admin, sub);
