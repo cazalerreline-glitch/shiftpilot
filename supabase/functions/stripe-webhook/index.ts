@@ -15,7 +15,7 @@ async function getStripeSubscription(subscriptionId: string) {
   return data;
 }
 
-async function syncSubscription(admin: ReturnType<typeof createClient>, sub: Record<string, any>, fallbackOrgId?: string) {
+async function syncSubscription(admin: ReturnType<typeof createClient>, sub: Record<string, any>, fallbackOrgId?: string, fallbackPeriodEndSeconds?: number) {
   const organizationId = String(sub.metadata?.organization_id || fallbackOrgId || "");
   if (!organizationId) throw new Error("organization_id absent des métadonnées Stripe.");
 
@@ -30,7 +30,9 @@ async function syncSubscription(admin: ReturnType<typeof createClient>, sub: Rec
     ? Math.max(...itemPeriodEnds)
     : Number.isFinite(legacyPeriodEnd) && legacyPeriodEnd > 0
       ? legacyPeriodEnd
-      : null;
+      : Number.isFinite(fallbackPeriodEndSeconds) && (fallbackPeriodEndSeconds || 0) > 0
+        ? fallbackPeriodEndSeconds
+        : null;
   const periodEnd = periodEndSeconds
     ? new Date(periodEndSeconds * 1000).toISOString()
     : null;
@@ -105,7 +107,12 @@ Deno.serve(async (req: Request) => {
         : invoiceSubscription?.id;
       if (subscriptionId) {
         const sub = await getStripeSubscription(subscriptionId);
-        await syncSubscription(admin, sub);
+        // Fallback for Basil invoice payloads: billing period end is available on invoice line periods.
+        const invoiceLinePeriodEnds = (object.lines?.data || [])
+          .map((line: Record<string, any>) => Number(line.period?.end))
+          .filter((value: number) => Number.isFinite(value) && value > 0);
+        const invoicePeriodEnd = invoiceLinePeriodEnds.length ? Math.max(...invoiceLinePeriodEnds) : undefined;
+        await syncSubscription(admin, sub, undefined, invoicePeriodEnd);
       }
     }
 
