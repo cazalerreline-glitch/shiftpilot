@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const APP_URL = "https://cazalerreline-glitch.github.io/shiftpilot/";
 const APP_ORIGIN = "https://cazalerreline-glitch.github.io";
-const STRIPE_PRICE_ID = Deno.env.get("STRIPE_PRICE_ID") || "price_1UdLmBQy4VpzdvFnKikLJng6";
+const STRIPE_PRICE_ID = Deno.env.get("STRIPE_PRICE_ID") || (Deno.env.get("STRIPE_SECRET_KEY")?.startsWith("sk_test_") ? "price_1UdLmBQy4VpzdvFnKikLJng6" : "");
 
 async function stripeApi(path: string, method: "GET" | "POST", stripeKey: string, params?: URLSearchParams) {
   const response = await fetch("https://api.stripe.com/v1/" + path, {
