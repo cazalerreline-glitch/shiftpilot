@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const APP_URL = "https://cazalerreline-glitch.github.io/shiftpilot/";
 const APP_ORIGIN = "https://cazalerreline-glitch.github.io";
-const STRIPE_PRICE_ID = "price_1UYd1pQy4VpzdvFnpHyA1Azm";
+const STRIPE_PRICE_ID = Deno.env.get("STRIPE_PRICE_ID") || "price_1UdLmBQy4VpzdvFnKikLJng6";
 
 async function stripeApi(path: string, method: "GET" | "POST", stripeKey: string, params?: URLSearchParams) {
   const response = await fetch("https://api.stripe.com/v1/" + path, {
@@ -21,40 +21,20 @@ async function stripeApi(path: string, method: "GET" | "POST", stripeKey: string
 }
 
 async function resolveStripePrice(stripeKey: string): Promise<string> {
-  const existingResponse = await fetch("https://api.stripe.com/v1/prices/" + STRIPE_PRICE_ID, {
-    headers: { "Authorization": "Bearer " + stripeKey },
+  if (!STRIPE_PRICE_ID) throw new Error("STRIPE_PRICE_ID is not configured.");
+  const response = await fetch("https://api.stripe.com/v1/prices/" + encodeURIComponent(STRIPE_PRICE_ID), {
+    headers: { Authorization: "Bearer " + stripeKey },
   });
-  const existingPrice = await existingResponse.json();
-  if (existingResponse.ok && existingPrice.active) return existingPrice.id;
-  if (!existingResponse.ok && existingPrice?.error?.code !== "resource_missing") {
-    throw new Error("Stripe price lookup: " + (existingPrice?.error?.message || existingPrice?.error?.code || "unknown error"));
+  const price = await response.json();
+  if (!response.ok || !price.active) {
+    throw new Error("Le tarif Stripe configuré est introuvable ou inactif dans cet environnement.");
   }
-
-  const products = await stripeApi("products?active=true&limit=100", "GET", stripeKey);
-  let product = products.data?.find((item: any) => item.name === "ShiftPilot – Essentiel");
-  if (!product) {
-    const productParams = new URLSearchParams();
-    productParams.set("name", "ShiftPilot – Essentiel");
-    productParams.set("description", "Solution de gestion pour hôtels et restaurants : gestion des collaborateurs, plannings, absences et suivi des coûts du personnel.");
-    product = await stripeApi("products", "POST", stripeKey, productParams);
-  }
-
-  const prices = await stripeApi("prices?product=" + encodeURIComponent(product.id) + "&active=true&limit=100", "GET", stripeKey);
-  let price = prices.data?.find((item: any) =>
-    item.currency === "eur" &&
-    item.unit_amount === 2990 &&
-    item.recurring?.interval === "month"
-  );
-  if (!price) {
-    const priceParams = new URLSearchParams();
-    priceParams.set("product", product.id);
-    priceParams.set("currency", "eur");
-    priceParams.set("unit_amount", "2990");
-    priceParams.set("recurring[interval]", "month");
-    price = await stripeApi("prices", "POST", stripeKey, priceParams);
+  if (price.currency !== "eur" || price.unit_amount !== 2990 || price.recurring?.interval !== "month") {
+    throw new Error("Le tarif Stripe doit être de 29,90 EUR par mois.");
   }
   return price.id;
 }
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": APP_ORIGIN,
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
